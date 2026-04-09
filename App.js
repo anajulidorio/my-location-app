@@ -11,68 +11,81 @@ import {
 } from "react-native-paper";
 import myColors from "./assets/colors.json";
 import myColorsDark from "./assets/colorsDark.json";
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as Location from 'expo-location';
+import openDB from './db';
 
 export default function App() {
-  const [isSwitchOn, setIsSwitchOn] = useState(false); // variável para controle do darkMode
-  const [isLoading, setIsLoading] = useState(false); // variável para controle do loading do button
-  const [locations, setLocations] = useState(null); // variável para armazenar as localizações
+  const [isSwitchOn, setIsSwitchOn] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+  const [locations, setLocations] = useState(null);
 
-  // Carrega tema default da lib RN PAPER com customização das cores. Para customizar o tema, veja:
-  // https://callstack.github.io/react-native-paper/docs/guides/theming/#creating-dynamic-theme-colors
   const [theme, setTheme] = useState({
     ...DefaultTheme,
     myOwnProperty: true,
     colors: myColors.colors,
   });
 
-  // load darkMode from AsyncStorage
-  async function loadDarkMode() {}
-
-  // darkMode switch event
-  async function onToggleSwitch() {
-    setIsSwitchOn(!isSwitchOn);
+  async function loadDarkMode() {
+    try {
+      const valor = await AsyncStorage.getItem('@darkMode');
+      if (valor !== null) {
+        setIsSwitchOn(JSON.parse(valor));
+      }
+    } catch (e) {
+      console.log('Erro ao carregar tema', e);
+    }
   }
 
-  // get location (bottao capturar localização)
+  async function onToggleSwitch() {
+    try {
+      const novoValor = !isSwitchOn;
+      await AsyncStorage.setItem('@darkMode', JSON.stringify(novoValor));
+      setIsSwitchOn(novoValor);
+    } catch (e) {
+      console.log('Erro ao salvar tema', e);
+    }
+  }
+
   async function getLocation() {
     setIsLoading(true);
 
-    // Localização fake, substituir por localização real do dispositivo
-    const coords = {
-      latitude: -23.5505199,
-      longitude: -46.6333094,
-    };
-
-    setIsLoading(false);
-  }
-
-  // load locations from db sqlite - faz a leitura das localizações salvas no banco de dados
-  async function loadLocations() {
-    setIsLoading(true);
-
-    // generate fake locations
-    const locations = [];
-    for (let i = 0; i < 5; i++) {
-      locations.push({
-        id: i,
-        latitude: -23.5505199 + i,
-        longitude: -46.6333094 + i,
-      });
+    const { status } = await Location.requestForegroundPermissionsAsync();
+    if (status !== 'granted') {
+      alert('Permissão de localização negada!');
+      setIsLoading(false);
+      return;
     }
 
-    setLocations(locations);
+    const posicao = await Location.getCurrentPositionAsync({});
+    const coords = {
+      latitude: posicao.coords.latitude,
+      longitude: posicao.coords.longitude,
+    };
+
+    db.withTransactionSync(() => {
+      db.runSync(
+        'INSERT INTO localizacoes (latitude, longitude) VALUES (?, ?)',
+        [coords.latitude, coords.longitude]
+      );
+    });
+
+    loadLocations();
     setIsLoading(false);
   }
 
-  // Use Effect para carregar o darkMode e as localizações salvas no banco de dados
-  // É executado apenas uma vez, quando o componente é montado
+  async function loadLocations() {
+    setIsLoading(true);
+    const rows = db.getAllSync('SELECT * FROM localizacoes ORDER BY id DESC', []);
+    setLocations(rows);
+    setIsLoading(false);
+  }
+
   useEffect(() => {
     loadDarkMode();
     loadLocations();
   }, []);
 
-  // Efetiva a alteração do tema dark/light quando a variável isSwitchOn é alterada
-  // É executado sempre que a variável isSwitchOn é alterada
   useEffect(() => {
     if (isSwitchOn) {
       setTheme({ ...theme, colors: myColorsDark.colors });
@@ -100,7 +113,6 @@ export default function App() {
         >
           Capturar localização
         </Button>
-
         <FlatList
           style={styles.containerList}
           data={locations}
